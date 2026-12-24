@@ -1,0 +1,157 @@
+{
+  "about": "First-hand incidents from one developer's coding-agent setup, October 12 to December 23, 2026. Figures come from the author's own logs and notes.",
+  "enforcement_values": {
+    "code": "A script, hook, timer or system setting applies the rule without a person or model remembering it.",
+    "partial": "Code applies part of the rule. The rest depends on the agent.",
+    "recorded": "Code notices the problem and records it. It does not prevent it or send a notice.",
+    "removed": "The tool that caused it is gone.",
+    "written": "Only written down, in a rules file or a note.",
+    "open": "Repaired by hand. The same failure can happen again."
+  },
+  "incidents": [
+    {
+      "id": 1,
+      "date": "2026-10-12",
+      "title": "A second server copy started a restart loop",
+      "what": "A second process held the port a local service needed. The service manager restarted the service 8,854 times. The loop wrote about 5.5 million usage rows and grew the database to 9.3 GB.",
+      "missed": "Nothing limited the restarts, so the loop kept going.",
+      "rule": "If the port is taken, exit with a code the service manager will not retry. Stop after 5 failed starts in 10 minutes. Agents never start a second copy on the live port.",
+      "enforcement": "code",
+      "fix": "doctor.py, fixes/port_guard.py, fixes/service.example",
+      "evidence": "service unit, server source and usage table",
+      "agent_rule": "Never start a second copy of a service on its live port. Use another port and a scratch database."
+    },
+    {
+      "id": 2,
+      "date": "2026-10-21",
+      "title": "Agents filled /tmp, which was RAM",
+      "what": "/tmp on this machine is a 16 GB in-memory disk. Agents put review copies there. It reached 11 GB on October 17 and 13 GB on October 21, with 210 review folders, and pushed the machine into swap.",
+      "missed": "Agents treat /tmp as free disk space.",
+      "rule": "Clones, installs and builds go in a task folder on disk. A hook stops Claude Code from cloning, installing or adding a worktree under /tmp. Plain copies and Codex are not covered. A daily job archives items left untouched for 3 days, except live app folders.",
+      "enforcement": "partial",
+      "fix": "guard.py, fixes/stale_tmp.sh",
+      "evidence": "hook source, timer state and cleanup notes",
+      "agent_rule": "Put clones, installs, builds and review copies in your own task folder on disk, not in /tmp."
+    },
+    {
+      "id": 3,
+      "date": "2026-10-26",
+      "title": "The scheduler said succeeded and nothing had run",
+      "what": "Scheduled agent tasks reported success on October 26 and 27 while the runs failed at workspace setup. Runs on November 8 and 13 also reported success and produced no file.",
+      "missed": "Succeeded meant the task was sent, not that the work finished.",
+      "rule": "Count a run only after opening what it produced. A status field is not evidence.",
+      "enforcement": "written",
+      "fix": "",
+      "evidence": "scheduler notes and loop register",
+      "agent_rule": "Do not report a scheduled run as done from its status. Open the file or message it was meant to produce."
+    },
+    {
+      "id": 4,
+      "date": "2026-10-27",
+      "title": "One agent deleted another agent's live work",
+      "what": "An agent finished its task and removed the whole shared scratch folder with rm -rf. Another agent's live worktree and research were inside it.",
+      "missed": "The cleanup rule named the project folder. It did not say whose files were in it.",
+      "rule": "Each agent works in its own task folder and deletes only folders it created.",
+      "enforcement": "written",
+      "fix": "guard.py",
+      "evidence": "rules file and incident note",
+      "agent_rule": "Delete only folders you created in this task. Never remove a shared parent folder, even if it looks empty of your work."
+    },
+    {
+      "id": 5,
+      "date": "2026-10-27",
+      "title": "An agent skipped the design rules and logged it as an assumption",
+      "what": "An agent built a page in another project's visual style. It recorded that choice as an assumption and never opened the design guide.",
+      "missed": "The check only ran on files that already named the design guide.",
+      "rule": "A visual file must use the design guide, or name another owner and the reason. A hook flags anything else in Claude Code, and a commit check in the main repository refuses it. Codex has no such hook.",
+      "enforcement": "partial",
+      "fix": "",
+      "evidence": "hook source",
+      "agent_rule": "If you make a design or policy choice the rules already cover, open the rule first. Do not record the choice as an assumption."
+    },
+    {
+      "id": 6,
+      "date": "2026-10-28",
+      "title": "Desktop automation typed into the wrong window",
+      "what": "An agent was driving a Mac while the author was using it. Its keystrokes landed in a chat window and queued a message. The agent cancelled it.",
+      "missed": "The tool typed into whichever window was in front.",
+      "rule": "No blind typing into a shared desktop. The tool was removed on December 22, for other reasons.",
+      "enforcement": "removed",
+      "fix": "",
+      "evidence": "incident note and tool removal record",
+      "agent_rule": "Do not type into a shared desktop unless you have confirmed which window is in front and that nobody else is using it."
+    },
+    {
+      "id": 7,
+      "date": "2026-11-09",
+      "title": "CI cleanup leaked 2,033 Docker volumes",
+      "what": "Local CI ran a nested Docker daemon for each job. Teardown removed the containers but not their anonymous volumes. Removing the leftovers and other unused volumes took used disk space from 452 GB to 324 GB.",
+      "missed": "docker rm -f leaves anonymous volumes behind. The containers were gone, so cleanup looked complete.",
+      "rule": "Tear down with docker rm -fv. Named volumes survive it.",
+      "enforcement": "code",
+      "fix": "guard.py, docker rm -fv \"$job\" \"$job-dind\"",
+      "evidence": "runner teardown script and disk receipt",
+      "agent_rule": "When you tear down test containers, remove their anonymous volumes too: docker rm -fv."
+    },
+    {
+      "id": 8,
+      "date": "2026-11-10",
+      "title": "Models were woken up to check whether the machine was busy",
+      "what": "An audit found 145 agent turns whose only action was a capacity check. They used 62.0 million input tokens, 61.1 million of them cached.",
+      "missed": "Each turn returned quietly, so it looked free.",
+      "rule": "For two long build loops, a script checks the condition every minute and a model wakes only when the answer changes. Other schedules are not covered.",
+      "enforcement": "partial",
+      "fix": "",
+      "evidence": "token audit and timer state",
+      "agent_rule": "Do not wake a model to check whether something is ready. Write a script that checks, and act when it changes."
+    },
+    {
+      "id": 9,
+      "date": "2026-11-26",
+      "title": "Duplicate stacks and a 20 GB state file slowed everything",
+      "what": "The agent app felt slow. The machine had 48 GB in swap. Duplicate container stacks were running, 12.5 GB of scratch files sat in RAM, and the app's own database had grown to 20 GB.",
+      "missed": "The app got the blame first. The host was the problem.",
+      "rule": "Check swap and /tmp before blaming the app. A five-minute check now records swap, RAM-backed scratch, state-file size and duplicate stacks in a status file. It does not send a notice for them.",
+      "enforcement": "recorded",
+      "fix": "doctor.py",
+      "evidence": "host check source and incident note",
+      "agent_rule": "When an app feels slow, check swap, /tmp and duplicate containers before changing the app."
+    },
+    {
+      "id": 10,
+      "date": "2026-12-01",
+      "title": "The kernel killed agents while 51 GB of swap was free",
+      "what": "Agents died twice in one afternoon. It looked like agent crashes. The desktop had asked the kernel for a 32 KB contiguous block, memory was too fragmented to supply one, and the out-of-memory killer picked an agent.",
+      "missed": "Total free memory looked fine. The kernel log had the real reason.",
+      "rule": "Keep 512 MB in reserve, use huge pages only where a program asks, and read the kernel log before blaming RAM or the agent.",
+      "enforcement": "code",
+      "fix": "doctor.py, fixes/95-agent-box-memory.conf",
+      "evidence": "system settings and incident note",
+      "agent_rule": "When an agent process dies, read the kernel log before you blame the agent or total memory."
+    },
+    {
+      "id": 11,
+      "date": "2026-12-02",
+      "title": "The cleanup script from incident 2 stopped every new agent",
+      "what": "The daily /tmp cleanup archived a folder that looked old. It held a live socket the agent app used to start processes. After that no agent could start, and each one reported that its executable was not installed.",
+      "missed": "The script checked for open files. An idle socket does not show up that way.",
+      "rule": "Never move a folder that holds a socket or a named pipe. The app needed a restart.",
+      "enforcement": "code",
+      "fix": "guard.py, fixes/stale_tmp.sh",
+      "evidence": "cleanup script and incident note",
+      "agent_rule": "Before a cleanup moves or deletes a folder, check it for sockets and named pipes, not only open files."
+    },
+    {
+      "id": 12,
+      "date": "2026-12-23",
+      "title": "A tool update broke git push for every repository",
+      "what": "Git's login helper pointed at an exact version of the GitHub CLI. An update removed that version. Pushes and private fetches over HTTPS failed, and 57 repositories used that route.",
+      "missed": "The GitHub CLI itself still worked, so the tool looked healthy.",
+      "rule": "Point configuration at a path without a version number. The helper works again, but it still names an exact version.",
+      "enforcement": "open",
+      "fix": "doctor.py",
+      "evidence": "tool audit and git configuration",
+      "agent_rule": "In configuration, point to a stable path for a tool. Do not name an exact installed version."
+    }
+  ]
+}

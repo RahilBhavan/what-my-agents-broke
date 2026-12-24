@@ -1,0 +1,21 @@
+{
+ "what": "Totals from replay.py over the author's own Claude Code and Codex logs on one machine. The logs are private.",
+ "first_command": "2026-10-09",
+ "run_on": "2026-12-24",
+ "sessions": 5656,
+ "agents_including_helpers": 6688,
+ "shell_commands": 227114,
+ "file_edits": 2749,
+ "commands_blocked": 101,
+ "blocked_by_ram_rule": 84,
+ "blocked_by_folder_rule": 17,
+ "cleanups_allowed_after_another_agent_finished": 140,
+ "container_removals_that_would_be_checked": 47,
+ "commands_the_parser_could_not_read": 170,
+ "not_replayed": [
+  "live sockets",
+  "running programs",
+  "folder copies",
+  "container volumes"
+ ]
+}

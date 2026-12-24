@@ -1,0 +1,10 @@
+# systemd user unit settings for incident 1. Merge into your own service.
+[Unit]
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Restart=on-failure
+RestartSec=10
+# The server exits 75 when its port is taken. Restarting cannot fix that.
+RestartPreventExitStatus=75
