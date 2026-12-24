@@ -7,7 +7,6 @@ Text that only the real shell could know becomes UNKNOWN.
 import itertools
 import os
 import re
-import tempfile
 
 UNKNOWN = "\ufffc"
 LONGEST = 20_000
@@ -27,19 +26,38 @@ PLAIN = re.compile(r"[^\s\\'\"$`;&|()<>]+")
 SINGLE = re.compile(r"'([^']*)'")
 ESCAPED = re.compile(r"\$'((?:\\.|[^'\\])*)'", re.S)
 QUOTED = re.compile(r"[^\"\\$`]+")
-SKIP = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|[()]""", re.S)
+NAME = r"""(?:\\.|'[^']*'|"[^"]*"|[^\s;&|()<>'"\\])+"""       # the word that ends a heredoc
+SKIP = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|[()\n]|(?<!<)<<(?!<)-?[ \t]*(%s)""" % NAME, re.S)
+BRACES = re.compile(r"\{([^{}]*,[^{}]*|-?\d+\.\.-?\d+)\}")
+OPEN, COMMA, SHUT = "\ue003", "\ue004", "\ue005"         # braces that are not quoted, as in {a,b}
+PRIVATE = re.compile("[\ue000-\uf8ff]")
+SOURCES = {}            # the text of each substitution, by the character that follows its UNKNOWN
 VARIABLE = re.compile(r"\$(?:\{(\w+)\}|([A-Za-z_]\w*))")
 ASSIGN = re.compile(r"^([A-Za-z_]\w*)\+?=(.*)$", re.S)
 
 
 def closing(text, start):
     """The position of the parenthesis that closes one opened just before start."""
-    depth = 1
-    for match in SKIP.finditer(text, start):
+    depth, names, match = 1, [], SKIP.search(text, start)
+    while match:
+        after = match.end()
         depth += {"(": 1, ")": -1}.get(match[0], 0)
         if not depth:
             return match.start()
+        if match[1]:
+            names.append(match[1])
+        elif match[0] == "\n":
+            for name in names:
+                after = heredoc_end(text, after, name)[1]
+            names = []
+        match = SKIP.search(text, after)
     raise ValueError("no closing parenthesis")
+
+
+def heredoc_end(text, at, name):
+    """Where the body of a heredoc ends, and where the text after it starts. Both are `at` if it never ends."""
+    end = re.compile(r"^\t*" + re.escape(re.sub(r"[\\'\"]", "", name)) + r"[ \t]*$", re.M).search(text, at)
+    return (end.start(), min(end.end() + 1, len(text))) if end else (at, at)
 
 
 def arithmetic(text, at):
@@ -56,7 +74,7 @@ def temp_folder(inner):
     words = inner.replace('"', "").replace("'", "").split()
     if words[:1] != ["mktemp"]:
         return None
-    base, given = tempfile.gettempdir(), [w for w in words[1:] if not w.startswith("-")]
+    base, given = os.environ.get("TMPDIR", "/tmp"), [w for w in words[1:] if not w.startswith("-")]
     if "-p" in words[:-1]:
         base = words[words.index("-p") + 1]
         given.remove(base)
@@ -85,16 +103,22 @@ def substitution(text, at):
         name = VARIABLE.match(text, at)
         if name:
             return name[0], None, name.end()
-        special = at + 1 < len(text) and text[at + 1] in "$!?#@*-0123456789"
+        if text[at + 1:at + 2] in ("$", "!"):       # a process number that belongs to this command
+            return HIDE["$"] + (HIDE["$"] if text[at + 1] == "$" else "!"), None, at + 2
+        special = at + 1 < len(text) and text[at + 1] in "?#@*-0123456789"
         return (UNKNOWN, None, at + 2) if special else (HIDE["$"], None, at + 1)
     if inner.strip() == "pwd":
         return HERE, None, end
     made = temp_folder(inner)
-    return (made, None, end) if made else (UNKNOWN, inner, end)
+    if made:
+        return made, None, end
+    mark = chr(0xe100 + len(SOURCES) % 4000)
+    SOURCES[mark] = inner
+    return UNKNOWN + mark, inner, end
 
 
 def scan(text):
-    """Yield ("word", text), ("op", operator) and ("inside", commands in a substitution)."""
+    """Yield ("word", text), ("op", operator), ("inside", commands in a substitution) and ("heredoc", its text)."""
     at, word, heredocs, redirect, size = 0, None, [], False, len(text)
     while at < size:
         char = text[at]
@@ -117,14 +141,15 @@ def scan(text):
             yield "op", operator[0]
             if operator[0] == "\n":
                 for name in heredocs:
-                    end = re.compile(r"^\t*" + re.escape(name) + r"[ \t]*$", re.M).search(text, at)
-                    at = min(end.end() + 1, size) if end else size
+                    end, after = heredoc_end(text, at, name)
+                    yield "heredoc", text[at:end]
+                    at = after if after > at else size
                 heredocs = []
         elif heredoc:
-            name = re.compile(r"""(?:\\.|'[^']*'|"[^"]*"|[^\s;&|()<>'"\\])+""").match(text, heredoc.end())
+            name = re.compile(NAME).match(text, heredoc.end())
             if not name:
                 raise ValueError("heredoc without a name")
-            heredocs.append(re.sub(r"[\\'\"]", "", name[0]))
+            heredocs.append(name[0])
             at = name.end()
         elif target:
             at, redirect = target.end(), True
@@ -171,9 +196,32 @@ def scan(text):
                 word, at = word + UNKNOWN, end + 1
             else:
                 plain = PLAIN.match(text, at)
-                word, at = word + (plain[0] if plain else char), plain.end() if plain else at + 1
+                word, at = word + (braces(plain[0]) if plain else char), plain.end() if plain else at + 1
     if word is not None and not redirect:
         yield "word", word
+
+
+def braces(text):
+    """Mark {a,b} and {1..3} so that `Shell.expand` can tell them from quoted ones."""
+    while "{" in text:
+        match = BRACES.search(text)
+        if not match:
+            break
+        inner, ends = match[1], [int(n) for n in re.findall(r"^-?\d+|(?<=\.\.)-?\d+$", match[1])] if ".." in match[1] else []
+        if len(ends) == 2 and "," not in inner:
+            inner = ",".join(str(n) for n in range(min(ends), max(ends) + 1)[:100])
+        text = text[:match.start()] + OPEN + inner.replace(",", COMMA) + SHUT + text[match.end():]
+    return text
+
+
+def unbrace(word):
+    """Every word that {a,b} stands for."""
+    match = re.search(f"{OPEN}([^{OPEN}{SHUT}]*){SHUT}", word)
+    if len(word) > LONGEST:
+        return [UNKNOWN]
+    if not match:
+        return [word]
+    return [w for part in match[1].split(COMMA) for w in unbrace(word[:match.start()] + part + word[match.end():])][:200]
 
 
 class Shell:
@@ -183,7 +231,9 @@ class Shell:
         self.cwd, self.old, self.stack, self.names, self.depth = cwd, None, [], dict(names or {}), depth
 
     def expand(self, word):
-        """Every value the word can have. A loop variable has several."""
+        """Every value the word can have. A loop variable has several, and so has {a,b}."""
+        if OPEN in word:
+            return [value for each in unbrace(word) for value in self.expand(each)][:200]
         parts, last = [], 0
         for match in VARIABLE.finditer(word):
             name = match[1] or match[2]
@@ -274,18 +324,79 @@ class Shell:
 
 def commands(text, cwd, names=None, depth=0):
     """Yield (program and arguments, folder it runs in) for each command, in order."""
-    shell, words = Shell(cwd, names, depth), []
+    if not depth:
+        SOURCES.clear()
+        text = PRIVATE.sub("?", text)
+    shell, words, line, ended = Shell(cwd, names, depth), [], [], False
     for kind, value in itertools.chain(scan(text), [("op", ";")]):
         if kind == "word":
+            line, ended = [] if ended else line, False
             words.append(value)
+        elif kind == "heredoc":
+            if depth < 4 and any(ready[0] in SHELLS and all(w.startswith("-") for w in ready[1:]) for ready in line):
+                yield from commands(value, shell.cwd, shell.names, depth + 1)       # bash <<EOF runs its text
         elif kind == "inside":
             if depth < 4:
                 yield from commands(value, shell.cwd, shell.names, depth + 1)
         else:
             if words:
-                yield from shell.simple(words)
+                for ready, where in shell.simple(words):
+                    line.append(ready)
+                    yield ready, where
                 words = []
+            ended = ended or value == "\n"
             if value == "(":
                 shell.stack.append((shell.cwd, shell.old, dict(shell.names)))
             elif value == ")" and shell.stack:
                 shell.cwd, shell.old, shell.names = shell.stack.pop()
+
+
+# --- reading arguments -----------------------------------------------------------------------------------
+
+# Options that take a value in the next word, so `git clone --depth 1 URL DIR` is read correctly.
+VALUED = {"git": "-c --git-dir --work-tree --namespace", "git checkout": "-b -B --orphan --conflict", "git worktree": "-b -B --reason --expire",
+          "git clone": "--depth -b --branch -o --origin -u --upload-pack -c --config -j --jobs --reference --reference-if-able "
+                       "--separate-git-dir --template --filter --shallow-since --shallow-exclude --server-option",
+          "git switch": "-c -C --create --force-create --orphan --conflict", "git restore": "-s --source --conflict --pathspec-from-file",
+          "git reset": "--pathspec-from-file", "git clean": "-e --exclude", "git push": "-o --push-option --repo --receive-pack --exec",
+          "git stash": "-m --message", "rsync": "-e --rsh -f --filter --exclude --include --exclude-from --include-from --files-from",
+          "python": "--prompt --upgrade-deps", "virtualenv": "-p --python --prompt", "uv": "-p --python --prompt",
+          "cp": "-S --suffix", "mv": "-S --suffix", "gh": "-u --upstream-remote-name", "cargo": "-p --package -j --jobs --features --target"}
+FOLDER = {"git": "-C", "npm": "--prefix -C", "pnpm": "--dir -C", "yarn": "--cwd", "bun": "--cwd", "uv": "--directory --project"}
+
+
+def operands(head, args, cwd):
+    """Arguments that are not options or option values, and the folder the command works in."""
+    kind, plain, words, options = "python" if head.startswith("python") else head, [], iter(args), True
+    for word in words:
+        kind = f"git {plain[0]}" if kind == "git" and plain else kind       # the options before and after `git push` differ
+        name, _, value = word.partition("=")
+        if options and word == "--":
+            options = False
+        elif options and name in FOLDER.get(kind, "").split():
+            value = value or next(words, UNKNOWN)
+            cwd = None if UNKNOWN in value else os.path.join(cwd or "/", value)
+        elif options and word in VALUED.get(kind, "").split():
+            next(words, None)
+        elif word and not (options and word.startswith("-")):
+            plain.append(word)
+    return plain, cwd
+
+
+def letters(args):
+    return "".join(a[1:] for a in args if re.match(r"^-[A-Za-z]+$", a))
+
+
+def paths(words, cwd, links=True):
+    """Real paths for these words, with globs expanded. Unknown ones are left out, and links too without `links`."""
+    found = []
+    for word in words:
+        if UNKNOWN in word or not (cwd or os.path.isabs(word)):
+            continue
+        word = os.path.join(cwd or "/", word)
+        if re.search(r"[*?[]", word):
+            import glob     # loaded only when needed, to keep every other start fast
+            found += glob.glob(word)
+        else:
+            found.append(word)
+    return [os.path.realpath(p) for p in found if links or p.endswith("/") or not os.path.islink(p)]

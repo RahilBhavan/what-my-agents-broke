@@ -12,7 +12,8 @@ What a replay can and cannot know:
           programs from back then are gone, so those checks are skipped. A folder that is gone now is assumed to
           have existed.
   ram     uses today's mounts. Copies are skipped, because their size back then is unknown.
-  volume  cannot be replayed. Commands that would have been checked are counted instead.
+  process, work, volume  cannot be replayed, because the programs, files and containers of that moment are gone.
+          Commands that would have been checked are counted instead.
 """
 import argparse
 import collections
@@ -26,7 +27,8 @@ import shlex
 import sys
 import time
 
-import guard
+import machine
+import rules
 import shell
 
 
@@ -118,8 +120,10 @@ def load(days):
     return sorted(events, key=lambda e: e[0])
 
 
-class Past(guard.Machine):
+class Past(machine.Machine):
     """The machine as the logs show it, instead of as it is now."""
+
+    past = True
 
     def __init__(self, events):
         self.used = collections.defaultdict(dict)       # folder -> {agent: last time}
@@ -132,17 +136,17 @@ class Past(guard.Machine):
     def live_socket(self, folder):
         return None
 
-    def other_program(self, folder):
+    def other_program(self, folder, session=""):
         return None
 
     def bigger_than(self, *_):
         return False
 
-    def other_agent(self, me, folder, now, names=()):
+    def other_agent(self, me, folder, now, names=(), fits=None):
         latest = None
-        for where in [w for w in self.used if guard.doomed(w, folder, names)]:
+        for where in [w for w in self.used if machine.doomed(w, folder, names)]:
             for who, when in self.used[where].items():
-                if who == me or now - when >= guard.HOURS * 3600:
+                if who == me or now - when >= machine.HOURS * 3600:
                     continue
                 if self.last[who] <= now:
                     self.after_finished = True
@@ -151,30 +155,45 @@ class Past(guard.Machine):
         return latest
 
 
+def needs_the_moment(words, cwd, me, when, past, earlier):
+    """Would the guard have asked about programs, changed files or containers, which the logs do not show?"""
+    asked, real = [], machine.ask
+    machine.ask = lambda *command, **_: asked.append(command)
+    try:
+        rules.work_rule(words, cwd if cwd and os.path.isdir(cwd) else "/", me, when, past)
+        rules.volume_rule(words, False)
+        return bool(rules.doomed_processes(words, cwd, past, earlier) or asked)
+    finally:
+        machine.ask = real
+
+
 def replay(events):
     past, home = Past(events), os.path.realpath(os.path.expanduser("~"))
-    counts, hits = collections.Counter(commands=0, edits=0, blocked=0, folder=0, ram=0, finished=0, volume_checks=0, unreadable=0), []
+    counts, hits = collections.Counter(commands=0, edits=0, blocked=0, folder=0, ram=0, finished=0, not_replayable=0, deletions=0, unreadable=0), []
     for when, me, cwd, command, _ in events:
         counts["commands" if command is not None else "edits"] += 1
-        worked, hit, checked = {os.path.realpath(cwd)} if cwd else set(), None, False
+        worked, hit, checked, deletes, earlier = {os.path.realpath(cwd)} if cwd else set(), None, False, False, []
         past.after_finished = False
         try:
             for words, where in shell.commands(command or "", cwd):
                 if words[0] in ("cd", "pushd", "popd"):
                     worked |= {os.path.realpath(where)} if where else set()
                     continue
-                for rule, reason in (("folder", guard.folder_rule(words, where, me, when, past)),
-                                     ("ram", guard.ram_rule(words, where, past))):
+                for rule, reason in (("folder", rules.folder_rule(words, where, me, when, past)),
+                                     ("ram", rules.ram_rule(words, where, past))):
                     if reason and not hit:
                         hit = {"rule": rule, "when": when, "command": command, "reason": reason}
                 if hit:         # the hook stops the whole command at the first reason
                     break
-                checked = checked or words[0] in ("docker", "podman") and "rm" in words[1:3] and not (
-                    "v" in guard.letters(words[1:]) or "--volumes" in words)
-                worked.update(guard.folders_used(words, where))
+                checked = checked or needs_the_moment(words, where, me, when, past, earlier)
+                deletes = deletes or words[0] == "rm" and "r" in shell.letters(words[1:]).lower() and any(
+                    "mktemp-folder" not in path for path in shell.paths(shell.operands("rm", words[1:], where)[0], where))
+                earlier.append(words)
+                worked.update(rules.folders_used(words, where))
         except ValueError:
             counts["unreadable"] += 1
-        counts["volume_checks"] += checked
+        counts["not_replayable"] += checked and not hit
+        counts["deletions"] += deletes and not hit
         if hit:
             counts["blocked"] += 1
             counts[hit["rule"]] += 1
@@ -209,7 +228,8 @@ def main():
             day = datetime.datetime.fromtimestamp(hit["when"]).strftime("%Y-%m-%d %H:%M")
             print(f"  {day}  {' '.join(hit['command'].split())[:110]}\n    {hit['reason'][:170]}")
     print(f"\nallowed: {counts['finished']} clean-ups after another agent that had finished")
-    print(f"volume: {counts['volume_checks']} container removals without -v would have been checked")
+    print(f"not replayable: {counts['not_replayable']} commands that stop programs, discard git changes or remove containers")
+    print(f"partly replayable: {counts['deletions']} folder deletions. The guard would also have looked for sockets, programs and unsaved work")
     print(f"unreadable: {counts['unreadable']} commands had quoting the parser could not read; the guard allows those")
 
 

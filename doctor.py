@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 
-import guard
+import rules
 
 EXPOSED, OK, SKIP, HAND = "exposed", "ok", "skipped", "by hand"
 
@@ -70,7 +70,7 @@ def some(items, most=3):
 
 
 def ram_disk():
-    mount = guard.Machine().ram_backed("/tmp")
+    mount = rules.Machine().ram_backed("/tmp")
     if not mount:
         return OK, "/tmp is on disk", ""
     space = shutil.disk_usage("/tmp")
