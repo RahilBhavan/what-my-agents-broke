@@ -47,6 +47,14 @@ def started(pid):
     return ps("-o", "lstart=", "-p", str(pid)).strip() or None
 
 
+def ended(pid):
+    """Is this process over, and only waiting for its parent to notice?"""
+    with open(f"/proc/{pid}/stat") as handle:
+        text = handle.read()
+    rest = text[text.rindex(")") + 2:].split()
+    return rest[0] in "ZX" and int(rest[17]) <= 1       # more threads: only the first one is over
+
+
 def parent(pid):
     """The parent process number and the program's name."""
     if os.path.isdir("/proc/self"):
@@ -153,16 +161,18 @@ class Machine:
 
     @functools.cached_property
     def programs(self):
-        """{pid: (parent, name)} for every process."""
+        """{pid: (parent, name)} for every process that is still running."""
         found = {}
         if os.path.isdir("/proc/self"):
             for pid in map(int, filter(str.isdigit, os.listdir("/proc"))):
                 with contextlib.suppress(OSError, ValueError):
-                    found[pid] = parent(pid)
+                    if not ended(pid):
+                        found[pid] = parent(pid)
             return found
-        for line in ps("-axo", "pid=,ppid=,comm=").splitlines():
-            pid, up, name = line.split(None, 2)
-            found[int(pid)] = int(up), os.path.basename(name)
+        for line in ps("-axo", "pid=,ppid=,stat=,comm=").splitlines():
+            pid, up, state, name = line.split(None, 3)
+            if not state.startswith("Z"):
+                found[int(pid)] = int(up), os.path.basename(name)
         return found
 
     @functools.cached_property

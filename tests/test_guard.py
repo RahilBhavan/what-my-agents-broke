@@ -306,15 +306,34 @@ class Processes(Case):
     def test_killall(self):
         name = f"odd{os.getpid()}"
         path = os.path.join(self.base, name)
-        shutil.copy(shutil.which("sleep"), path)
+        if LINUX:       # a renamed copy of sleep stops at once where all the small tools are one program
+            with open(path, "w") as handle:
+                handle.write(f"#!{sys.executable}\nimport time\ntime.sleep(60)\n")
+            os.chmod(path, 0o755)
+        else:
+            shutil.copy(shutil.which("sleep"), path)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "CODEX"))}
         for extra, blocked in (({}, True), ({"CLAUDE_CODE_SESSION_ID": "mine"}, False)):
             program = subprocess.Popen([path, "60"], env=dict(env, **extra))
             time.sleep(0.1)
+            self.assertIsNone(program.poll())
             for command in (f"killall {name}", f"killall -9 {name}", f"killall -s TERM -q {name}", f"pkill {name}"):
-                self.assertEqual(bool(self.decide(command)), blocked, command)
+                answer = self.decide(command)
+                self.assertEqual(bool(answer), blocked, f"{command}: {answer} {program.pid}")
             program.kill()
             program.wait()
+
+    def test_programs_that_are_already_over(self):
+        program = subprocess.Popen(["true"], env={"PATH": os.environ["PATH"]})
+        time.sleep(0.3)         # over, but not collected yet
+        self.assertIsNone(self.decide(f"kill {program.pid}"))
+        program.wait()
+
+    def test_another_guard_looking_up_the_same_words(self):
+        with mock.patch.object(machine.Machine, "programs", {4242: (1, "pgrep"), 4243: (1, "server")}), \
+                mock.patch.object(machine, "ask", side_effect=lambda *a: "4242\n" if "one" in a else "4242\n4243\n"):
+            self.assertIsNone(self.decide("pkill -f one"))
+            self.assertIn("stop server", self.decide("pkill -f two"))
 
     def test_two_codex_sessions_in_one_server(self):
         with mock.patch.object(machine, "agent_process", return_value=[os.getpid(), machine.started(os.getpid())]):

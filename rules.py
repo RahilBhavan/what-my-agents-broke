@@ -230,9 +230,10 @@ def listed(source, cwd):
 def process_rule(words, cwd, me, machine, earlier):
     others = []
     for pid in doomed_processes(words, cwd, machine, earlier):
-        if pid not in machine.programs or pid == os.getpid():
+        name = machine.programs.get(pid, (0, None))[1]
+        if name is None or name in FINDERS or pid == os.getpid():       # another guard's pgrep can match the same words
             continue
-        owner, name = machine.owner(pid, me[0]), machine.programs[pid][1]
+        owner = machine.owner(pid, me[0])
         if owner == "self":
             return f"This would stop {name} (process {pid}), which this agent runs in. Name the exact process you want to stop."
         if owner in ("agent", "outside"):
