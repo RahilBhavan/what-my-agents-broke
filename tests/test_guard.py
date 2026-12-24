@@ -415,7 +415,7 @@ class Work(Case):
         self.write("a.txt", "someone's work")
         self.begin()
         for command, answer in self.answers(self.DISCARD).items():
-            self.assertIn("did not make: a.txt", answer or "", command)
+            self.assertIn("did not see this session make: a.txt", answer or "", command)
 
     def test_own_changes_and_clean_folders_are_free(self):
         self.begin()
@@ -660,8 +660,8 @@ class Work(Case):
         self.write("a.txt", "someone's work")
         self.begin()
         self.write("a.txt", "someone's work and mine")
-        self.assertIn("this session did not make", self.decide("git reset --hard", cwd=self.repo) or "")
-        self.assertIn("this session did not make", self.decide("git reset --hard", cwd=self.repo, helper="h") or "")
+        self.assertIn("did not see this session make", self.decide("git reset --hard", cwd=self.repo) or "")
+        self.assertIn("did not see this session make", self.decide("git reset --hard", cwd=self.repo, helper="h") or "")
         self.git("commit", "-am", "both are saved")
         self.write("a.txt", "mine again")
         self.assertIsNone(self.decide("git reset --hard", cwd=self.repo))
@@ -744,7 +744,7 @@ class Work(Case):
         self.write(".env", "KEY=1")
         self.begin()
         self.write("new/x.txt", "mine")
-        self.assertIn("untracked files that this session did not make: old/", self.decide("git clean -fd", cwd=self.repo))
+        self.assertIn("untracked files that the guard did not see this session make: old/", self.decide("git clean -fd", cwd=self.repo))
         self.assertIn("old/", self.decide("git clean -fdx", cwd=self.repo))
         os.rename(self.repo + "/old", self.base + "/moved")
         self.assertIsNone(self.decide("git clean -fd", cwd=self.repo))

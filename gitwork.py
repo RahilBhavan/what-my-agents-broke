@@ -337,19 +337,19 @@ def work_rule(words, cwd, me, now, machine, earlier=()):
         root, held = enclosing(os.path.realpath(repo)), list(stashes(repo).items())
         if any(w[0] == "git" and operands("git", w[1:], cwd)[0][:2] in (["stash"], ["stash", "push"], ["stash", "save"]) for w in earlier):
             theirs = not_ours([path for _, path in changes(repo, new=False)], root, root, me, now) if root else []      # stash && stash drop
-            return f"This would discard changes this session did not make: {shown(theirs)}. Commit them first, or ask the user." if theirs else None
+            return f"This would discard changes the guard did not see this session make: {shown(theirs)}. Commit them first, or ask the user." if theirs else None
         if plain[1] == "drop":
             which = re.search(r"\d+", " ".join(plain[2:]))
             held = held[int(which[0]) if which else 0:][:1]
         away = machines.spans(me, now)
         old = sum(machines.during(when, away) and machines.during(when + 0.999, away) for _, (when, _) in held)     # git keeps whole seconds
         if old:
-            return f"This would delete {old} stash{'es' if old > 1 else ''} this session did not make. Leave them or ask the user."
+            return f"This would delete {old} stash{'es' if old > 1 else ''} the guard did not see this session make. Leave them or ask the user."
         known = machines.first_looks(me[0]).get(root, {"changed": {}})["changed"]
         for commit, (_, files) in held:
             theirs = list(unsaved_since(root, {path: known[path] for path in files if path in known}, without=commit))
             if theirs:
-                return f"This stash holds changes this session did not make: {shown(theirs)}. Apply it or commit them first, or ask the user."
+                return f"This stash holds changes the guard did not see this session make: {shown(theirs)}. Apply it or commit them first, or ask the user."
         return None
     if any(UNKNOWN in a for a in args):
         return None
@@ -362,6 +362,6 @@ def work_rule(words, cwd, me, now, machine, earlier=()):
     other = None if theirs or named else machine.other_agent(me, root, now, fits=lambda where: enclosing(where) == root)
     if not other and not theirs:
         return None
-    why = "this session did not make" if theirs else f"may belong to another running agent that uses {other[0]}"
+    why = "the guard did not see this session make" if theirs else f"may belong to another running agent that uses {other[0]}"
     return (f"This would discard {what} that {why}: {shown(theirs or gone)}. Commit or stash them first, or name only the files you changed. "
             "If they must go, ask the user.")

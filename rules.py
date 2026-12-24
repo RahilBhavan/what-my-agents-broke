@@ -78,7 +78,7 @@ def folder_rule(words, cwd, me, now, machine):
     for target, inner in [(t, False) for t in targets[:20]] + [(t, True) for t in emptied] if all_of_it and not machine.past else []:
         lost = unsaved(target, me, now, inner)
         if lost:
-            return (f"Deleting {target} would lose {lost[1]} in {lost[0]}, which this session did not make. "
+            return (f"Deleting {target} would lose {lost[1]} in {lost[0]}, which the guard did not see this session make. "
                     "Commit and push it, or ask the user.")
     one_kind = names or head == "find" and "-type" in args and "d" not in args
     for target in targets if not one_kind else []:     # with names only some entries go, and these look at the whole folder

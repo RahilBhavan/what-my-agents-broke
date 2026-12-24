@@ -93,6 +93,8 @@ python3 guard.py release FOLDER            # stop protecting a folder you have c
 python3 guard.py uninstall claude
 ```
 
+A session that was already open when you installed it has no history yet, so uncommitted files it made earlier count as not its own.
+
 ```bash
 python3 -m unittest discover -s tests      # 99 tests
 ```
