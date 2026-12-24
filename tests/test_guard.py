@@ -520,6 +520,15 @@ class Work(Case):
         self.git("stash", "pop")
         self.assertIn("a.txt", self.decide("git checkout .", cwd=self.repo) or "")
 
+    def test_a_whole_turn_within_the_second_git_wrote_down(self):
+        self.begin()
+        self.write("a.txt", "mine")
+        self.git("stash")
+        when = int(self.git("log", "-1", "--format=%ct", "refs/stash"))
+        for spans, blocked in (([[0, when + 0.2], [when + 0.8, when + 5]], False), ([[0, when + 5]], True)):
+            with mock.patch.object(machine, "spans", return_value=spans):
+                self.assertEqual(bool(gitwork.work_rule(["git", "stash", "drop"], self.repo, ("mine", ""), when + 9, machine.Machine())), blocked)
+
     def test_a_commit_elsewhere_does_not_save_it(self):
         self.git("worktree", "add", "-b", "side", self.base + "/tree")
         self.write("a.txt", "someone's work")

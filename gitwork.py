@@ -342,7 +342,7 @@ def work_rule(words, cwd, me, now, machine, earlier=()):
             which = re.search(r"\d+", " ".join(plain[2:]))
             held = held[int(which[0]) if which else 0:][:1]
         away = machines.spans(me, now)
-        old = sum(machines.during(when, away) and machines.during(when + 0.999, away) for _, (when, _) in held)     # git keeps whole seconds
+        old = sum(any(start <= when and when + 0.999 <= end for start, end in away) for _, (when, _) in held)     # git keeps whole seconds
         if old:
             return f"This would delete {old} stash{'es' if old > 1 else ''} the guard did not see this session make. Leave them or ask the user."
         known = machines.first_looks(me[0]).get(root, {"changed": {}})["changed"]
